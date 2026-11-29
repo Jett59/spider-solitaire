@@ -1,19 +1,13 @@
 #root { isolation: isolate; }
 .scene-loading { position: fixed; inset: 0; display: grid; place-items: center; color: #c9b8e9; }
+.welcome-screen { height: 100dvh; display: flex; flex-direction: column; overflow: auto; }
 .start-options {
-  position: fixed; bottom: 72px; left: 50%; transform: translateX(-50%); z-index: 1;
-  display: flex; align-items: center; gap: 8px; padding: 9px 12px;
-  border: 1px solid #b9a4d73a; border-radius: 14px; background: #211c35e8;
-  backdrop-filter: blur(16px); white-space: nowrap; font-size: .8rem;
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+  gap: 8px; padding: 12px max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid #b9a4d73a; background: #211c35; font-size: .8rem;
 }
 .start-options span { color: #c5b6d7; margin-right: 5px; }
 .game-screen { position: fixed; inset: 0; overflow: auto; background: #19172d; }
-@media (max-width: 600px) {
-  .start-options { bottom: 105px; gap: 5px; padding: 8px; font-size: .75rem; }
-}
-@media (max-height: 500px) {
-  .start-options { bottom: 18px; }
-}
 .game-screen { box-sizing: border-box; height: 100dvh; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 
 /* Carry the same silk lettering from the web into the table's toolbar. */

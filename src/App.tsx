@@ -4,7 +4,7 @@ import './App.css'
 import Board from './Board'
 import { useGameState } from './gameContext'
 
-const AnimationReview = lazy(() => import('./animation/AnimationReview'))
+const AnimationReview = import.meta.env.DEV ? lazy(() => import('./animation/AnimationReview')) : null
 
 const SpiderPreview = lazy(() => import('./spider/SpiderPreview'))
 
@@ -36,27 +36,31 @@ function App() {
     })
   }
 
-  if (review) return <Suspense fallback={<p>Loading animations…</p>}><AnimationReview onClose={() => setReview(false)} /></Suspense>
-
   if (started) {
     return <main className="game-screen">
-      <Board residentsReady={residentsReady} onReview={() => setReview(true)} />
+      <Board residentsReady={residentsReady} />
     </main>
   }
 
-  return <>
+  if (AnimationReview && review) {
+    return <Suspense fallback={<p>Loading animations…</p>}>
+      <AnimationReview onClose={() => setReview(false)} />
+    </Suspense>
+  }
+
+  return <main className="welcome-screen">
     <Suspense fallback={<p className="scene-loading">Spinning a little silk…</p>}>
       <SpiderPreview />
     </Suspense>
     <nav className="start-options" aria-label="New game">
-      <button onClick={() => setReview(true)}>Review animations</button>
+      {import.meta.env.DEV && <button onClick={() => setReview(true)}>Review animations</button>}
       <span>New game</span>
       {[1, 2, 4].map(suits => <button key={suits} onClick={() => enterGame(suits)}
         aria-label={`Start with ${suits} ${suits === 1 ? 'suit' : 'suits'}`}>
         {suits} {suits === 1 ? 'suit' : 'suits'}
       </button>)}
     </nav>
-  </>
+  </main>
 }
 
 export default App
