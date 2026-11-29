@@ -15,12 +15,16 @@ const rect = (element: Element): Point => {
 function homeRects(): Point[] { return Array.from(document.querySelectorAll('[data-home-index]'), rect) }
 const fallback = (): Point => ({ x: innerWidth / 2 - 35, y: innerHeight / 3, width: 70, height: 98 })
 
-export function useGameShows(game: Game) {
-  const { stacks, remainingCards, completeRuns } = game
+export function useGameShows(game: Game & { assignRunHomes?: (homes: number[]) => void }) {
+  const { stacks, remainingCards, completeRuns, assignRunHomes } = game
   const [queue, setQueue] = useState<ShowRequest[]>([])
   const [cardsGone, setCardsGone] = useState(false)
   const [settled, setSettled] = useState(completeRuns.length)
-  const [slots, setSlots] = useState(() => completeRuns.map((_, index) => index))
+  const [slots, setSlots] = useState(() => {
+    const homes = [...(game.completeRunHomes ?? [])]
+    while (homes.length < completeRuns.length) homes.push(Array.from({ length: 8 }, (_, i) => i).find(i => !homes.includes(i))!)
+    return homes
+  })
   const assigned = useRef(slots)
   const capturedColumns = useRef<Location[]>([])
   const capturedHomes = useRef<Location[]>([])
@@ -31,7 +35,7 @@ export function useGameShows(game: Game) {
   const [finale] = useState(chooseFinale)
   const capture = useCallback((columns: number[] = []) => {
     capturedColumns.current = columnLocations()
-    capturedHomes.current = homeLocations()
+    capturedHomes.current = document.querySelector('.completed-runs')?.getBoundingClientRect().height ? homeLocations() : []
     const cards = Array.from(document.querySelectorAll<HTMLElement>('button[data-card]'))
     cards.sort((a, b) => {
       const priority = (el: HTMLElement) => { const i = columns.indexOf(Number(el.dataset.column)); return i < 0 ? 100 : i }
@@ -64,12 +68,13 @@ export function useGameShows(game: Game) {
           return { id: ++serial.current, kind: 'battle', battle }
         })
         setSlots(assigned.current)
+        assignRunHomes?.(assigned.current)
         if (completeRuns.length === 8) battles.push({ id: ++serial.current, kind: finale })
         setQueue(current => [...current, ...battles])
       }
     })
     return () => cancelAnimationFrame(frame)
-  }, [completeRuns, finale, game.completeRunColumns])
+  }, [completeRuns, finale, game.completeRunColumns, assignRunHomes])
   useEffect(() => {
     if (completeRuns.length === 8 || stockSize({ started: true, stacks, remainingCards, completeRuns }) !== 0) return
     const worker = new Worker(new URL('../endgame.worker.ts', import.meta.url), { type: 'module' })
@@ -94,5 +99,5 @@ export function useGameShows(game: Game) {
     return result
   }, [completeRuns, settled, slots])
   const remaining = useMemo(() => Array.from({ length: 8 }, (_, i) => i).filter(i => !slots.includes(i)), [slots])
-  return { active: queue[0], cardsGone, homeRuns, remaining, outcome, capture, finish, cancel }
+  return { pending: completeRuns.length > settled, active: queue[0], cardsGone, homeRuns, remaining, outcome, capture, finish, cancel }
 }

@@ -2,6 +2,7 @@ import { useContext, createContext } from 'react'
 import type { Game } from './gameRules'
 
 export interface GameStateContext extends Game {
+  assignRunHomes?: (homes: number[]) => void
   canUndo: boolean
   undo: () => void
   deckSize: number

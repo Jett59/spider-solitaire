@@ -6,6 +6,7 @@ export interface Game {
   remainingCards: Card[]
   completeRuns: Card[][]
   completeRunColumns?: number[]
+  completeRunHomes?: number[]
 }
 export const emptyGame = (): Game => ({ started: false, stacks: [], remainingCards: [], completeRuns: [] })
 export const rank = (card: Card): number => card === '?' ? 0 : ({ J: 11, Q: 12, K: 13 }[card.slice(1)] ?? Number(card.slice(1)))
