@@ -8,6 +8,7 @@ import { Web } from '../web/Web'
 import type { SpiderActivity, SpiderAnimation, SpiderTemperament } from './spiderAgent'
 import spiderIcon from '../assets/spider.svg'
 import './SpiderPreview.css'
+import { useCompactSpiders } from './useCompactSpiders'
 
 function CameraControls({ radius, reset }: { radius: number; reset: number }) {
   const { camera, gl, size, invalidate } = useThree()
@@ -56,8 +57,11 @@ export default function SpiderPreview() {
   const [mood, setMood] = useState<SpiderTemperament>('Curious')
   const [animation, setAnimation] = useState<SpiderAnimation>('Auto')
   const [radius, setRadius] = useState(5)
-  const [spokes, setSpokes] = useState(18)
-  const [rings, setRings] = useState(10)
+  const compact = useCompactSpiders()
+  const [chosenSpokes, setSpokes] = useState<number>()
+  const [chosenRings, setRings] = useState<number>()
+  const spokes = chosenSpokes ?? (compact ? 12 : 18)
+  const rings = chosenRings ?? (compact ? 6 : 10)
   const [paused, setPaused] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches)
   const [visible, setVisible] = useState(true)
   const [activity, setActivity] = useState<SpiderActivity>('Resting')
@@ -92,7 +96,7 @@ export default function SpiderPreview() {
           <directionalLight position={[3, 2, -3]} color="#987bff" intensity={3} />
           <CameraControls radius={radius} reset={reset} />
           <Web tattered radius={radius} spokes={spokes} rings={rings} paused={stopped}>
-            <Spider colour={colour} mood={mood} animation={animation} paused={stopped} onActivityChange={setActivity} />
+            <Spider size={compact ? .48 : .42} colour={colour} mood={mood} animation={animation} paused={stopped} onActivityChange={setActivity} />
           </Web>
         </Canvas>
       </SceneBoundary>
@@ -101,7 +105,11 @@ export default function SpiderPreview() {
     <SilkTitle />
     <p className="scene-guidance">Drag to explore · Pinch or scroll to zoom</p>
     <details className="spider-settings">
-      <summary>Spider &amp; web <span aria-hidden="true">✧</span></summary>
+      <summary aria-label="Spider & web" title="Spider & web">
+        <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 2v20M2 12h20M5 5l14 14M5 19 19 5M12 4 6.3 6.3 4 12l2.3 5.7L12 20l5.7-2.3L20 12l-2.3-5.7ZM12 8l-2.8 1.2L8 12l1.2 2.8L12 16l2.8-1.2L16 12l-1.2-2.8Z" />
+        </svg>
+      </summary>
     <div className="settings-content">
     <div className="spider-actions" aria-label="Spider animations">
       {(['Auto', 'Walk', 'Idle', 'Wave', 'Celebrate'] as const).map(next =>

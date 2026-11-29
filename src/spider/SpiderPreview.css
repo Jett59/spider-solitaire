@@ -1,8 +1,10 @@
-.spider-preview, .spider-stage { position: fixed; inset: 0; width: 100%; height: 100%; }
+.spider-preview { position: relative; flex: 1; min-height: 300px; display: flex; flex-direction: column; }
+.spider-stage { position: relative; flex: 1; min-height: 240px; width: 100%; }
 .spider-stage { background: #19172d; }
+.spider-stage > div { position: absolute !important; inset: 0; }
 .spider-stage canvas { display: block; touch-action: none; }
 .silk-title {
-  position: fixed; top: max(18px, env(safe-area-inset-top)); left: 50%;
+  position: absolute; top: max(18px, env(safe-area-inset-top)); left: 50%;
   transform: translateX(-50%); width: min(740px, calc(100vw - 36px));
   margin: 0; pointer-events: none; filter: drop-shadow(0 1px 9px #b395df25);
 }
@@ -48,3 +50,18 @@
   .scene-guidance { display: none; }
   .settings-content { max-height: calc(100dvh - 100px); }
 }
+
+/* Controls occupy their own rows, outside the spider's canvas. */
+.scene-guidance { position: static; transform: none; text-align: center; margin: 8px 12px; white-space: normal; }
+.spider-settings, .spider-settings[open] {
+  position: static; width: auto; max-width: none; margin: 0 12px 10px;
+  box-shadow: none; backdrop-filter: none; flex-shrink: 0;
+}
+.settings-content { max-height: 35dvh; }
+
+.spider-settings { align-self: flex-end; width: 44px; border-radius: 10px; }
+.spider-settings[open] { width: min(370px, calc(100% - 24px)); }
+.spider-settings summary { display: grid; place-items: center; width: 44px; height: 44px; padding: 10px; color: #c8a4f1; }
+.spider-settings summary svg { width: 24px; height: 24px; }
+.spider-settings summary:focus-visible { outline: 2px solid #c8a4f1; outline-offset: 3px; border-radius: 8px; }
+.spider-settings[open] summary { border-bottom: 0; margin-left: auto; }
