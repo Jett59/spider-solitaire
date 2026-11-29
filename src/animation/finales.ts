@@ -9,6 +9,7 @@ import type { GameSound } from '../gameAudio'
 export function finaleShow(canvas: HTMLCanvasElement, kind: Finale, cue: (key: string, sound: GameSound, duration?: number) => void, homes: Point[]) {
   const width = innerWidth, height = innerHeight, ratio = Math.min(devicePixelRatio, 1.5)
   canvas.width = width * ratio; canvas.height = height * ratio
+  const boardTop = document.querySelector('.game-board__rail')?.getBoundingClientRect().bottom ?? 0
   const ctx = canvas.getContext('2d')!
   ctx.scale(ratio, ratio)
   const sources: Point[] = homes.length ? homes : Array.from({ length: 8 }, (_, i) => ({ x: width * (.1 + i * .1), y: height * .8, width: 50, height: 70 }))
@@ -16,7 +17,7 @@ export function finaleShow(canvas: HTMLCanvasElement, kind: Finale, cue: (key: s
   const rocketImages = Array.from({ length: FIREWORK_CARDS }, (_, index) =>
     cardArtwork(rocketCard(index, sources[index % sources.length].card?.[0] ?? 's')))
   // Land on real visible card/toolbar edges, never an arbitrary point in empty air.
-  const perches = Array.from(document.querySelectorAll('.game-board__rail, .playing-card, .animation-review__playback')).filter(element => !element.closest('.completion-slot')).flatMap(element => {
+  const perches = Array.from(document.querySelectorAll('.game-board__rail, .playing-card, .card-stack__empty, .animation-review__playback')).filter(element => !element.closest('.completion-slot')).flatMap(element => {
     const r = element.getBoundingClientRect()
     return [.2, .5, .8].map(t => ({ x: r.x + r.width * t, y: r.y - 27 }))
   }).filter(point => point.x > 35 && point.x < width - 35 && point.y > 80 && point.y < height - 80)
@@ -175,7 +176,7 @@ export function finaleShow(canvas: HTMLCanvasElement, kind: Finale, cue: (key: s
             const rawX = origin.x - home.width / 2 + age * (card % 2 ? -1 : 1) * (150 + card % 7 * 23)
             const folded = ((rawX % (travelWidth * 2)) + travelWidth * 2) % (travelWidth * 2)
             const x = (folded > travelWidth ? travelWidth * 2 - folded : folded) + home.width / 2
-            const y = origin.y - Math.abs(Math.sin(age * (1.4 + card % 5 * .1))) * Math.min(origin.y - home.height / 2, height * .65)
+            const y = origin.y - Math.abs(Math.sin(age * (1.4 + card % 5 * .1))) * Math.max(0, origin.y - home.height / 2 - boardTop - 6)
             ctx.drawImage(rocketImages[card], x - home.width / 2, y - home.height / 2, home.width, home.height)
           }
           cue(`paint-${Math.floor(time * 3)}`, 'paint')
