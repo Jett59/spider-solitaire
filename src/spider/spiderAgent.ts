@@ -7,7 +7,10 @@ export type SpiderTemperament = 'Curious' | 'Calm' | 'Grumpy'
 export type SpiderActivity = 'Resting' | 'Exploring' | 'Trimming silk' | 'Spinning silk' | 'Waving' | 'Celebrating' | 'Heading home' | 'Frowning'
 
 /** One independent caretaker; time advances only while its web is running. */
+const webNormal = new Vector3(0, 0, 1)
+
 export class SpiderAgent {
+  heading = 0
   readonly position: Vector3
   readonly feet: { anchor: FootAnchor; from: Vector3; target: FootAnchor; swing: number; stepping: boolean; cycle: number }[]
   activity: SpiderActivity = 'Resting'
@@ -87,15 +90,18 @@ export class SpiderAgent {
     const direction = this.target.clone().sub(this.position)
     const distance = direction.length()
     if (distance <= 0.015) return true
+    const desiredHeading = Math.atan2(direction.x, -direction.y)
+    const turn = Math.atan2(Math.sin(desiredHeading - this.heading), Math.cos(desiredHeading - this.heading))
+    this.heading += Math.max(-delta * 2.8, Math.min(delta * 2.8, turn))
     // Fast launch, then brake over the last body-length before touching the work.
     const approach = Math.min(1, distance / (this.size * 1.2))
-    const desiredSpeed = cruisingSpeed * (0.12 + 0.88 * approach * approach)
+    const desiredSpeed = cruisingSpeed * (0.12 + 0.88 * approach * approach) * Math.max(.12, Math.cos(turn))
     this.travelSpeed += Math.max(-delta * 7, Math.min(delta * 7, desiredSpeed - this.travelSpeed))
     const next = this.position.clone().addScaledVector(direction.normalize(), Math.min(distance, delta * this.travelSpeed))
     const root = next.clone()
     root.z = this.surface.height(next.x, next.y) + 0.9 * this.size
     const supported = legs.every((leg, index) =>
-      leg.hip.clone().multiplyScalar(this.size).add(root).distanceTo(this.footPoint(index)) < 2.25 * this.size)
+      leg.hip.clone().applyAxisAngle(webNormal, this.heading).multiplyScalar(this.size).add(root).distanceTo(this.footPoint(index)) < 2.25 * this.size)
     if (supported) this.position.copy(next)
     return false
   }
@@ -174,7 +180,7 @@ export class SpiderAgent {
     }
   }
 
-  update(animation: SpiderAnimation, temperament: SpiderTemperament, urgency = 1) {
+  update(animation: SpiderAnimation, temperament: SpiderTemperament, urgency = 1, restBetweenWalks = false) {
     const now = this.surface.time
     const delta = Math.min(0.05, Math.max(0, now - this.lastTime))
     this.lastTime = now
@@ -183,7 +189,7 @@ export class SpiderAgent {
       this.repair = undefined
       this.lastAnimation = animation
       this.modeStart = now
-      this.deadline = now + 0.8
+      this.deadline = now + (restBetweenWalks ? 2 + this.waypoint % 4 : .8)
       this.travelSpeed = 0
       this.activity = 'Resting'
       this.target.copy(this.position)
@@ -221,13 +227,13 @@ export class SpiderAgent {
         }
         else {
           this.activity = 'Resting'
-          this.deadline = now + 0.6
-          if (animation === 'Auto') {
+          this.deadline = now + (restBetweenWalks ? 3 + ((this.waypoint * 7) % 13) * .5 : .6)
+          if (animation === 'Auto' && (!restBetweenWalks || this.waypoint % 3 === 0)) {
             for (const side of [1, -1]) {
               const desired = this.position.clone().add(new Vector3(side * this.size * 1.5, -this.size, 0))
               this.work = this.surface.claimWork(this.id, desired, this.size * 1.1, thread =>
                 thread.points.every(point => legs.some(leg => {
-                  const hip = leg.hip.clone().multiplyScalar(this.size).add(this.position)
+                  const hip = leg.hip.clone().applyAxisAngle(webNormal, this.heading).multiplyScalar(this.size).add(this.position)
                   hip.z = this.surface.height(this.position.x, this.position.y) + 0.9 * this.size
                   const contact = point.clone()
                   contact.z = this.surface.height(point.x, point.y) + this.size * 0.057
@@ -253,7 +259,16 @@ export class SpiderAgent {
         this.waypoint++
         const angle = this.waypoint * 2.4
         const radius = Math.min(this.surface.options.radius * 0.32, 1.6)
-        this.target.set(Math.sin(angle) * radius, Math.cos(angle) * radius, 0)
+        if (restBetweenWalks && this.waypoint % 4 === 0) {
+          this.target.set(0, 0, 0)
+        } else if (restBetweenWalks && this.waypoint % 4 === 1) {
+          // Leave room for the legs while resting near different web corners.
+          const corner = Math.floor(this.waypoint / 4) % 4
+          this.target.set(corner < 2 ? radius : -radius, corner % 2 ? -radius * .8 : radius * .8, 0)
+        } else {
+          const distance = restBetweenWalks ? radius * (.45 + (this.waypoint % 3) * .22) : radius
+          this.target.set(Math.sin(angle) * distance, Math.cos(angle) * distance, 0)
+        }
         this.activity = 'Exploring'
       }
     } else {
@@ -270,8 +285,8 @@ export class SpiderAgent {
         foot.cycle = Math.floor(this.gaitPhase + leg.phase)
         const ahead = this.target.clone().sub(this.position).normalize().multiplyScalar(this.size * (0.2 + 0.22 * this.travelSpeed / cruisingSpeed))
         const desired = new Vector3(Math.sin(leg.angle), Math.cos(leg.angle), 0)
-          .multiplyScalar(1.85 * this.size).add(this.position).add(ahead)
-        const hip = leg.hip.clone().multiplyScalar(this.size).add(this.position)
+          .applyAxisAngle(webNormal, this.heading).multiplyScalar(1.85 * this.size).add(this.position).add(ahead)
+        const hip = leg.hip.clone().applyAxisAngle(webNormal, this.heading).multiplyScalar(this.size).add(this.position)
         const anchor = this.surface.nearestFoot(desired, hip, 1.95 * this.size)
         foot.from.copy(foot.anchor.point)
         foot.target = anchor

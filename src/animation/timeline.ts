@@ -73,3 +73,11 @@ export function defenseMotion(time: number) {
     hop: hop * envelope,
   }
 }
+
+/** Accelerate into a run and cross the exit without slowing down at the edge. */
+export function scamperProgress(elapsed: number, duration = 1.15) {
+  const accelerationTime = .2
+  const time = Math.max(0, elapsed)
+  const distance = time < accelerationTime ? time * time / (2 * accelerationTime) : time - accelerationTime / 2
+  return distance / (duration - accelerationTime / 2)
+}

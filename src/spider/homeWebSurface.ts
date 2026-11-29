@@ -2,8 +2,8 @@ import { Vector3 } from 'three'
 import { WebSurface } from '../web/webSurface.ts'
 
 /** Irregular silk pinned to a rectangular slot; the renderer and feet share it. */
-export function createHomeWebSurface(index: number, aspect: number) {
-  const surface = new WebSurface({ radius: 4, spokes: 16, rings: 6 })
+export function createHomeWebSurface(index: number, aspect: number, compact = false) {
+  const surface = new WebSurface({ radius: 4, spokes: compact ? 8 : 16, rings: compact ? 4 : 6 })
   const centre = new Vector3(Math.sin(index * 2.3 + 1) * .24, Math.cos(index * 1.7) * .2, 0)
   const height = 4 * aspect
   for (const thread of surface.threads) {

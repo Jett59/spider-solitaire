@@ -1,13 +1,13 @@
 import { lazy, Suspense, useState, useRef, useEffect, useLayoutEffect, type CSSProperties } from 'react'
 import { cardName, type Card } from './gameRules'
-import { spiderHomes, threatenedHomes } from './spider/spiderHomes'
+import { spiderHomes, threatenedHomes, nervousLooks } from './spider/spiderHomes'
 import { columnLocations, homeLocations } from './spider/homeLayout'
 import type { SpiderTemperament } from './spider/spiderAgent'
 import CardView from './Card'
 
 const SpiderHomeScene = lazy(() => import('./spider/SpiderHomeScene'))
 
-export default function CompletedRuns({ runs, stacks, hiddenResidents = [], escaped = false, cardsGone = false, residentsReady = true }: { runs: (Card[] | undefined)[], stacks: Card[][], hiddenResidents?: number[], escaped?: boolean, cardsGone?: boolean; residentsReady?: boolean }) {
+export default function CompletedRuns({ runs, stacks, arriving, hiddenResidents = [], escaped = false, cardsGone = false, residentsReady = true }: { runs: (Card[] | undefined)[], arriving?: { slot: number; cards: Card[] }; stacks: Card[][], hiddenResidents?: number[], escaped?: boolean, cardsGone?: boolean; residentsReady?: boolean }) {
   const [moods, setMoods] = useState<SpiderTemperament[]>(() => spiderHomes.map(home => home.mood === 'calm' ? 'Calm' : home.mood === 'grumpy' ? 'Grumpy' : 'Curious'))
   const staggerResidents = useRef(!residentsReady)
   const [residentCount, setResidentCount] = useState(residentsReady ? spiderHomes.length : 0)
@@ -19,12 +19,16 @@ export default function CompletedRuns({ runs, stacks, hiddenResidents = [], esca
     }, index * 90))
     return () => timers.forEach(window.clearTimeout)
   }, [residentsReady])
+  const [looks, setLooks] = useState<ReturnType<typeof nervousLooks>>([])
   const [threats, setThreats] = useState<{ index: number; panic: boolean }[]>([])
   useLayoutEffect(() => {
     const update = () => {
       const homes = homeLocations()
       const occupied = spiderHomes.map((_, index) => index).filter(index => !runs[index] && !hiddenResidents.includes(index))
-      const next = threatenedHomes(stacks, columnLocations(), homes, occupied)
+      const columns = columnLocations()
+      const next = threatenedHomes(stacks, columns, homes, occupied)
+      const nextLooks = nervousLooks(stacks, columns, homes, occupied)
+      setLooks(previous => JSON.stringify(previous) === JSON.stringify(nextLooks) ? previous : nextLooks)
       setThreats(previous => JSON.stringify(previous) === JSON.stringify(next) ? previous : next)
     }
     update()
@@ -41,6 +45,8 @@ export default function CompletedRuns({ runs, stacks, hiddenResidents = [], esca
         const threat = threats.find(threat => threat.index === index)
         const nervous = !!threat
         const filled = !!runs[index]
+        const arrivingRun = arriving?.slot === index ? arriving.cards : undefined
+        const displayedRun = runs[index] ?? arrivingRun
         const state = filled ? 'fled' : escaped ? 'celebrating' : nervous ? threat.panic ? 'panicking' : 'nervous' : moods[index].toLowerCase()
         return <div key={spider.name} data-home-index={index}
           className={`completion-slot completion-slot--${spider.mood} ${filled ? 'completion-slot--filled' : nervous ? `completion-slot--nervous${threat.panic ? ' completion-slot--panic' : ''}` : 'completion-slot--settled'}`}
@@ -48,11 +54,11 @@ export default function CompletedRuns({ runs, stacks, hiddenResidents = [], esca
           role="group" aria-label={`${spider.name}’s web, slot ${index + 1}. ${filled ? `Completed ${cardName(runs[index]![12])} to Ace; ${spider.name} has fled.` : escaped ? `${spider.name} has left the web to celebrate.` : nervous ? `${spider.name} is ${state}: a nearby stack is close to completion.` : `${moods[index]} spider, resting, exploring and tending the silk.`}`}>
           {!filled && !escaped && residentsReady && index < residentCount && <div className="completion-slot__habitat">
             <Suspense fallback={<span className="home-scene-fallback">Spinning silk…</span>}>
-              <SpiderHomeScene mood={moods[index]} onMoodChange={() => setMoods(current => current.map((mood, slot) => slot === index ? mood === 'Calm' ? 'Curious' : mood === 'Curious' ? 'Grumpy' : 'Calm' : mood))} index={index} alarm={nervous ? threat.panic ? 2 : 1 : 0} filled={filled} hidden={filled || hiddenResidents.includes(index)} />
+              <SpiderHomeScene attention={looks.find(look => look.index === index)} mood={moods[index]} onMoodChange={() => setMoods(current => current.map((mood, slot) => slot === index ? mood === 'Calm' ? 'Curious' : mood === 'Curious' ? 'Grumpy' : 'Calm' : mood))} index={index} alarm={nervous ? threat.panic ? 2 : 1 : 0} filled={filled} hidden={filled || hiddenResidents.includes(index)} />
             </Suspense>
           </div>}
-          {filled && !cardsGone && <div className="completion-slot__run"><CardView card={runs[index]![12]} /><span className="completion-slot__badge">K → A ✓</span></div>}
-          <div className="completion-slot__caption" aria-hidden="true"><span>{spider.name}</span><small>{state}</small></div>
+          {displayedRun && !cardsGone && <div className={`completion-slot__run${!filled ? ' completion-slot__run--arriving' : ''}`}><CardView card={displayedRun[12]} /></div>}
+          <div className="completion-slot__caption" aria-hidden="true">{filled ? <span className="completion-slot__fled">{spider.name} has fled</span> : <span>{spider.name}</span>}</div>
         </div>
       })}
     </div>

@@ -215,3 +215,21 @@ test('a web touch redirects its resident to investigate and then releases it', (
   assert.ok(spider.position.x < 0)
   spider.dispose()
 })
+
+
+test('resident wandering includes long still rests between trips', () => {
+  const web = new WebSurface({ radius: 4, spokes: 16, rings: 6 })
+  const spider = new SpiderAgent('resting-resident', web, .65)
+  let longestRest = 0, rest = 0, travelled = 0
+  for (let frame = 0; frame < 1200; frame++) {
+    const before = spider.position.clone()
+    web.tick(.05); spider.update('Walk', 'Curious', 1, true)
+    const distance = before.distanceTo(spider.position)
+    travelled += distance
+    rest = spider.activity === 'Resting' && distance < 1e-6 ? rest + .05 : 0
+    longestRest = Math.max(longestRest, rest)
+  }
+  assert.ok(longestRest >= 3, `longest rest: ${longestRest}`)
+  assert.ok(travelled > 2, 'residents still wander between rests')
+  spider.dispose()
+})

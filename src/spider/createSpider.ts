@@ -14,8 +14,8 @@ export function createSpider({ colour = '#a477ed', includeWeb = true, marking }:
   body.name = 'Body'
   root.add(body)
   const sphere = new THREE.SphereGeometry(1, 32, 20)
-  const purple = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.3 })
-  const face = new THREE.MeshStandardMaterial({ color: new THREE.Color(colour).multiplyScalar(0.7), roughness: 0.35 })
+  const purple = new THREE.MeshStandardMaterial({ color: colour, roughness: 0.55 })
+  const face = new THREE.MeshStandardMaterial({ color: new THREE.Color(colour).multiplyScalar(0.7), roughness: 0.5 })
   const cream = new THREE.MeshStandardMaterial({ color: '#fff9e9', roughness: 0.28 })
   const dark = new THREE.MeshStandardMaterial({ color: '#1c122c', roughness: 0.23 })
   const silk = new THREE.MeshStandardMaterial({ color: '#b9b3d8', metalness: 0.35, roughness: 0.4 })
@@ -35,6 +35,23 @@ export function createSpider({ colour = '#a477ed', includeWeb = true, marking }:
   }
 
   orb(body, purple, [0, 0.48, -0.12], [0.94, 1.02, 0.73])
+  // Fine silhouette bristles soften the shell without a high-poly fur mesh.
+  const bristles: number[] = []
+  for (let i = 0; i < 180; i++) {
+    const z = (i + .5) / 180
+    const angle = i * 2.399963229728653
+    const radial = Math.sqrt(1 - z * z)
+    const normal = new THREE.Vector3(Math.cos(angle) * radial, Math.sin(angle) * radial, z)
+    const point = new THREE.Vector3(normal.x * .94, .48 + normal.y * 1.02, -.12 + normal.z * .73)
+    const tip = point.clone().addScaledVector(normal, .035 + .025 * (Math.sin(i * 7.1) * .5 + .5))
+    bristles.push(...point.toArray(), ...tip.toArray())
+  }
+  const hairGeometry = new THREE.BufferGeometry()
+  hairGeometry.setAttribute('position', new THREE.Float32BufferAttribute(bristles, 3))
+  const hairs = new THREE.LineSegments(hairGeometry, new THREE.LineBasicMaterial({ color: '#51415f', transparent: true, opacity: .45 }))
+  hairs.name = 'AbdomenBristles'
+  body.add(hairs)
+
   if (marking) {
     const markings = new THREE.MeshStandardMaterial({ color: '#d9c8ac', roughness: .65 })
     if (marking === 'spots') {
@@ -98,6 +115,16 @@ export function createSpider({ colour = '#a477ed', includeWeb = true, marking }:
     new THREE.Vector3(0, -0.05, 0.01),
     new THREE.Vector3(0.16, 0.02, -0.01),
   ], 0.026, dark)
+
+  const headPivot = new THREE.Group()
+  headPivot.name = 'HeadPivot'
+  headPivot.position.copy(head.position)
+  const faceParts = [head, body.getObjectByName('LeftEye')!, body.getObjectByName('RightEye')!, mouth]
+  body.add(headPivot)
+  for (const part of faceParts) {
+    part.position.sub(headPivot.position)
+    headPivot.add(part)
+  }
 
   const web = new THREE.Group()
   web.name = 'Web'

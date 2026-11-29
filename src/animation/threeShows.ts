@@ -1,22 +1,27 @@
 import * as THREE from 'three'
+import { battleVariation } from './battleVariation'
+import { battleResidents, residentPoses } from '../spider/battleResidents'
+import { cardBody, spiderBody, stepContacts, GRAVITY, type PhysicalCard } from './contactPhysics'
 import { sharedWebPlan, passingHeights, WEB_SPOKES } from './sharedWebPlan'
 import { createSpider } from '../spider/createSpider'
 import { disposeSpiderModel } from '../spider/disposeSpiderModel'
 import { legs, footPosition, solveLeg, UPPER_LEG_LENGTH, LOWER_LEG_LENGTH } from '../spider/spiderGait'
-import { facingYaw, defenseMotion, battleGatherPoint, attackState, escapeDestination, escapeProgress } from './timeline'
+import { facingYaw, battleGatherPoint, escapeDestination, scamperProgress } from './timeline'
 import { spiderHomes } from '../spider/spiderHomes'
 import { cardArtwork } from './cardArtwork'
-import { clamp, smooth, projectileProgress, THROW_START, THROW_INTERVAL, THROW_FLIGHT, FLEE_START, type Battle, type Point } from './timeline'
+import { clamp, smooth, THROW_START, THROW_INTERVAL, type Battle, type Point } from './timeline'
 import type { GameSound } from '../gameAudio'
 
 type Cue = (key: string, sound: GameSound) => void
 export interface ThreeShow { duration?: number; frame: (time: number) => void; dispose: () => void }
-function stage(canvas: HTMLCanvasElement) {
+function stage(canvas: HTMLCanvasElement, orthographic = false) {
   const width = innerWidth, height = innerHeight
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true })
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); renderer.setSize(width, height)
   const distance = height / (2 * Math.tan(25 * Math.PI / 180))
-  const camera = new THREE.PerspectiveCamera(50, width / height, 1, distance * 5)
+  const camera = orthographic
+    ? new THREE.OrthographicCamera(-width / 2, width / 2, height / 2, -height / 2, 1, distance * 5)
+    : new THREE.PerspectiveCamera(50, width / height, 1, distance * 5)
   camera.position.z = distance
   const scene = new THREE.Scene()
   scene.add(new THREE.HemisphereLight('#fff4df', '#342142', 2))
@@ -58,140 +63,272 @@ function rearUp(spider: ReturnType<typeof actor>, amount: number, time: number) 
   spider.mouth.scale.set(1 + amount * .6, 1 + amount * 2, 1)
 }
 export function battleShow(canvas: HTMLCanvasElement, battle: Battle, cue: Cue): ThreeShow {
-  const s = stage(canvas)
-  const homeX = clamp(battle.home.x + battle.home.width / 2, 65, s.width - 65)
-  const homeY = clamp(battle.home.y + battle.home.height * .45, 100, s.height - 100)
+  const s = stage(canvas, true)
+  const variation = battleVariation(Math.floor(Math.random() * 4294967296))
+  const homeX = battle.home.x + battle.home.width / 2
+  const homeY = battle.home.y + battle.home.height * .42
   const target = s.point(homeX, homeY)
-  const first = battle.origins[0]
+  const landingPile = document.querySelector<HTMLElement>(`[data-home-index="${battle.slot}"] .completion-slot__run`)
+  const landingBounds = landingPile?.getBoundingClientRect()
+  const landing = landingBounds ? s.point(landingBounds.x + landingBounds.width / 2, landingBounds.y + landingBounds.height / 2) : target
   const anchor = battleGatherPoint(battle)
-  const gather = s.point(anchor.x, clamp(anchor.y, 110, s.height - 150))
-  // Keep enough separation to read the throw, even when a tableau is near a home.
+  const gather = s.point(anchor.x, clamp(anchor.y, 100, s.height - 150))
   if (gather.distanceTo(target) < 160) gather.y = target.y + Math.min(240, s.height * .32)
-  const defenseYaw = facingYaw(gather.x - target.x, gather.y - target.y)
-  const spider = actor(battle.slot)
-  // Home camera spans eight world units; its resident scale is .96.
-  const spiderSize = battle.home.width / 8 * .96
-  const exit = escapeDestination(target.x, target.y, s.width, spiderSize)
-  const escapeTarget = new THREE.Vector3(exit.x, exit.y, 0)
-  const escapeYaw = facingYaw(exit.x - target.x, exit.y - target.y)
-  const escapeTurn = Math.atan2(Math.sin(escapeYaw - defenseYaw), Math.cos(escapeYaw - defenseYaw))
-  spider.root.position.copy(target); spider.root.scale.setScalar(spiderSize); s.scene.add(spider.root)
-  const shellMaterials = new Set<THREE.MeshStandardMaterial>()
-  spider.root.traverse(object => {
-    if (object instanceof THREE.Mesh && object.material instanceof THREE.MeshStandardMaterial) shellMaterials.add(object.material)
-  })
-  const away = target.clone().sub(gather).setZ(0).normalize()
+  const compact = matchMedia('(max-width: 700px), (max-width: 950px) and (max-height: 500px)').matches
+  const makeResident = (index: number, x: number, y: number, width: number, height: number) => {
+    const model = actor(index)
+    const pose = residentPoses.get(index)
+    const bounds = document.querySelector<HTMLCanvasElement>(`[data-home-index="${index}"] canvas`)?.getBoundingClientRect()
+    // Hidden homes have zero-sized canvases, and saved pixel scales can become
+    // stale after rotation. Always size the battle from the revealed web.
+    const webWidth = bounds && bounds.width > 0 ? bounds.width : width
+    const size = webWidth / 8 * (compact ? 1.1 : .96)
+    if (pose) {
+      const point = bounds
+        ? s.point(bounds.left + bounds.width / 2 + pose.x * bounds.width / 8, bounds.top + bounds.height / 2 - pose.y * bounds.width / 8)
+        : new THREE.Vector3(x, y, 0)
+      x = point.x; y = point.y
+      pose.parts.forEach((part, name) => {
+        const object = model.root.getObjectByName(name)
+        if (object) { object.position.copy(part.position); object.quaternion.copy(part.quaternion); object.scale.copy(part.scale) }
+      })
+    }
+    const view = pose?.view.clone() ?? new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.atan2(6, 15))
+    const body = spiderBody(x, y, size * .9)
+    const personality = variation.residents[index]
+    body.mass = personality.mass; body.agility = personality.agility; body.recovery = personality.recovery
+    body.bounds = { x: Math.max(size, width / 2 - size * 1.9), y: Math.max(size, height / 2 - size * 1.9) }
+    const feet = legs.map(leg => {
+      const point = new THREE.Vector3(Math.sin(leg.angle) * size * 1.85, Math.cos(leg.angle) * size * 1.85, -size * .84).applyQuaternion(view).add(new THREE.Vector3(x, y, 0))
+      return { point, from: point.clone(), target: point.clone(), progress: 1 }
+    })
+    s.scene.add(model.root)
+    return { pose, view, feet, index, model, size, body, width, height, yaw: pose?.yaw ?? 0, jumpAt: -10, noticedAt: -1, threatenedUntil: 0 }
+  }
+  const defender = makeResident(battle.slot, target.x, target.y, battle.home.width, battle.home.height)
+  const residents = [defender]
+  // All participants share one physics world during the attack, including neighbours.
+  for (const home of document.querySelectorAll<HTMLElement>('[data-home-index]')) {
+    const index = Number(home.dataset.homeIndex)
+    const residentCanvas = home.querySelector<HTMLCanvasElement>('.home-scene canvas')
+    if (index === battle.slot || !residentCanvas || home.classList.contains('completion-slot--filled')) continue
+    const bounds = residentCanvas.getBoundingClientRect()
+    const point = s.point(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2)
+    residents.push(makeResident(index, point.x, point.y, bounds.width, bounds.height))
+  }
   const textures: THREE.Texture[] = []
   const cards = battle.cards.map((card, index) => {
-    const normal = new THREE.CanvasTexture(cardArtwork(card)), bitten = new THREE.CanvasTexture(cardArtwork(card, true))
-    normal.colorSpace = bitten.colorSpace = THREE.SRGBColorSpace; textures.push(normal, bitten)
-    const material = new THREE.MeshStandardMaterial({ map: normal, side: THREE.DoubleSide, transparent: true, roughness: .55 })
+    const texture = new THREE.CanvasTexture(cardArtwork(card)); texture.colorSpace = THREE.SRGBColorSpace; textures.push(texture)
+    const material = new THREE.MeshStandardMaterial({ map: texture, side: THREE.DoubleSide, roughness: .55, transparent: true })
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1, 1.4), material)
-    const origin = battle.origins[index] ?? first
-    const width = origin.width
-    mesh.scale.setScalar(width); s.scene.add(mesh)
-    return { mesh, material, normal, bitten, width, aim: new THREE.Vector3(), aimed: false, impact: new THREE.Vector3(), landing: target.clone().add(new THREE.Vector3(Math.sin(index * 2.4) * (85 + index * 3), Math.cos(index * 2.4) * (65 + index * 2), -12 + index * .15)), origin: s.point(origin.x + origin.width / 2, origin.y + origin.height / 2) }
+    s.scene.add(mesh)
+    const origin = battle.origins[index] ?? battle.origins[0]
+    return { mesh, material, body: cardBody(origin.width), origin: s.point(origin.x + origin.width / 2, origin.y + origin.height / 2) }
   })
+  const exit = escapeDestination(target.x, target.y, s.width, defender.size)
+  exit.x = (target.x < 0 ? -1 : 1) * Math.abs(exit.x)
+  const bodies = residents.map(resident => resident.body)
+  const cardBodies = cards.map(card => card.body)
+  let simulated = 0
+  let fleeOrigin: { x: number; y: number } | undefined
+  const reset = () => {
+    simulated = 0
+    fleeOrigin = undefined
+    residents.forEach(resident => {
+      const body = resident.body
+      const personality = variation.residents[resident.index]
+      Object.assign(body, spiderBody(body.homeX, body.homeY, body.radius))
+      body.feet = undefined
+      body.bounds = {
+        x: Math.max(resident.size, resident.width / 2 - resident.size * 1.9),
+        y: Math.max(resident.size, resident.height / 2 - resident.size * 1.9),
+      }
+      body.mass = personality.mass; body.agility = personality.agility; body.recovery = personality.recovery
+      resident.jumpAt = -10; resident.noticedAt = -1; resident.threatenedUntil = 0; resident.yaw = resident.pose?.yaw ?? 0
+      resident.feet.forEach((foot, i) => {
+        foot.point.set(Math.sin(legs[i].angle) * resident.size * 1.85, Math.cos(legs[i].angle) * resident.size * 1.85, -resident.size * .84).applyQuaternion(resident.view).add(new THREE.Vector3(resident.body.homeX, resident.body.homeY, 0))
+        foot.from.copy(foot.point); foot.target.copy(foot.point); foot.progress = 1
+      })
+    })
+    cards.forEach(card => Object.assign(card.body, cardBody(card.body.width)))
+  }
+  const step = 1 / 120
+  function advance(time: number) {
+    if (time < simulated - step) reset()
+    while (simulated + step <= Math.min(time, 7)) {
+      simulated += step
+      for (const [index, card] of cards.entries()) {
+        const body = card.body
+        const launch = variation.throws[index]
+        if (!body.active && simulated >= THROW_START + index * THROW_INTERVAL + launch.delay) {
+          body.active = true; body.x = gather.x; body.y = gather.y
+          body.z = Math.min(100, s.distance * .2) + index * .4
+          // Ballistic aim is frozen on release: a dodged card cannot home back in.
+          const flight = launch.flight
+          body.vx = (defender.body.x + launch.aimX * defender.size - body.x) / flight
+          body.vy = (defender.body.y + launch.aimY * defender.size - body.y) / flight
+          body.vz = (defender.body.z + defender.body.radius * .6 - body.z + .5 * GRAVITY * flight * flight) / flight
+          body.spin = launch.spin
+          cue(`throw-${index}`, 'whoosh')
+        }
+      }
+      for (const resident of residents) {
+        const body = resident.body
+        if (resident === defender && simulated >= variation.fleeAt) {
+          fleeOrigin ??= { x: body.x, y: body.y }
+          body.bounds = undefined
+          body.goalX = exit.x; body.goalY = exit.y
+          cue('hiss', 'hiss')
+          continue
+        }
+        let threat: PhysicalCard | undefined, closest = Infinity
+        for (const card of cardBodies) {
+          if (!card.active || card.z < 3 || card.z > body.radius * 5) continue
+          const distance = Math.hypot(card.x - body.x, card.y - body.y) - card.radius
+          if (distance < closest && distance < resident.width * .7) { closest = distance; threat = card }
+        }
+        if (threat) {
+          if (resident.noticedAt < 0) resident.noticedAt = simulated
+          resident.threatenedUntil = simulated + .6
+          if (simulated - resident.noticedAt < variation.residents[resident.index].reaction) continue
+          const dx = body.x - threat.x, dy = body.y - threat.y
+          const length = Math.hypot(dx, dy) || 1
+          const reachX = Math.max(body.radius, resident.width / 2 - resident.size * 1.9)
+          const reachY = Math.max(body.radius, resident.height / 2 - resident.size * 1.9)
+          body.goalX = body.homeX + dx / length * reachX
+          body.goalY = body.homeY + dy / length * reachY
+          if (resident === defender && variation.residents[resident.index].hop && closest < body.radius * 1.5 && body.z === 0 && simulated - resident.jumpAt > 1.3 && Math.abs(body.roll) < .8) {
+            body.vz = Math.sqrt(2 * GRAVITY * resident.size * .7)
+            resident.jumpAt = simulated
+          }
+        } else {
+          resident.noticedAt = -1
+          if (simulated < THROW_START) { body.goalX = body.homeX; body.goalY = body.homeY }
+        }
+      }
+      const hits = defender.body.hits
+      // Once it commits to fleeing, loose cards cannot pin it in the web.
+      stepContacts(cardBodies, fleeOrigin ? bodies.filter(body => body !== defender.body) : bodies, step)
+      if (fleeOrigin) {
+        const body = defender.body
+        const progress = scamperProgress(simulated - variation.fleeAt)
+        const x = fleeOrigin.x + (exit.x - fleeOrigin.x) * progress
+        const y = fleeOrigin.y + (exit.y - fleeOrigin.y) * progress
+        body.vx = (x - body.x) / step; body.vy = (y - body.y) / step
+        body.x = x; body.y = y; body.z = 0; body.roll *= Math.exp(-14 * step)
+        body.scrabble += step * Math.hypot(body.vx, body.vy) / Math.max(1, body.radius)
+      }
+      for (const resident of residents) {
+        const body = resident.body
+        // Backpedal and sidestep while keeping the jaws toward the thrower.
+        // Turning toward the escape direction is reserved for the actual retreat.
+        const fighting = resident === defender && simulated < variation.fleeAt
+        const yaw = fighting
+          ? facingYaw(gather.x - body.x, gather.y - body.y)
+          : Math.hypot(body.vx, body.vy) > 2 ? facingYaw(body.vx, body.vy) : resident.yaw
+        const turn = Math.atan2(Math.sin(yaw - resident.yaw), Math.cos(yaw - resident.yaw))
+        resident.yaw += turn * (1 - Math.exp(-10 * step))
+        resident.feet.forEach((foot, index) => {
+          const before = foot.point.clone()
+          const leg = legs[index]
+          const desired = new THREE.Vector3(Math.sin(leg.angle) * resident.size * 1.85, Math.cos(leg.angle) * resident.size * 1.85, -resident.size * .84)
+          desired.applyAxisAngle(new THREE.Vector3(0, 0, 1), (resident === defender ? resident.yaw : clamp(resident.yaw, -.55, .55))).applyQuaternion(resident.view)
+          desired.x += body.x + body.vx * .05; desired.y += body.y + body.vy * .05
+          if (body.z > 1 || Math.abs(body.roll) > .7) { body.feet = undefined; foot.point.copy(desired); foot.progress = 1; return }
+          const swingPhase = (body.scrabble * .65 + leg.phase) % 1
+          if (foot.progress === 1 && foot.point.distanceTo(desired) > resident.size * .45 && swingPhase < .45) {
+            foot.from.copy(foot.point); foot.target.copy(desired); foot.progress = 0
+          }
+          if (foot.progress < 1) {
+            foot.progress = Math.min(1, foot.progress + step / (.14 / (body.agility ?? 1)))
+            foot.point.copy(foot.from).lerp(foot.target, smooth(foot.progress))
+            foot.point.z += Math.sin(foot.progress * Math.PI) * resident.size * .22
+          }
+          body.feet ??= []
+          body.feet[index] = {
+            x: foot.point.x, y: foot.point.y, z: foot.progress < 1 ? Math.sin(foot.progress * Math.PI) * resident.size * .22 : 0,
+            vx: (foot.point.x - before.x) / step, vy: (foot.point.y - before.y) / step, vz: 0,
+            radius: resident.size * .12, mass: body.mass,
+          }
+        })
+      }
+      if (defender.body.hits > hits) cue(`impact-${defender.body.hits}`, 'hit')
+    }
+  }
+  residents.forEach(resident => { if (resident !== defender) battleResidents.add(resident.index) })
   return {
     frame(time) {
       cue('gather', 'gather')
-      spider.mixer.setTime(time * (time >= FLEE_START ? 7 : 2))
-      const injury = attackState(time)
-      const dodge = defenseMotion(time)
-      const underAttack = time >= THROW_START && time < FLEE_START
-      const defense = time >= THROW_START && time < FLEE_START ? (.35 + .65 * Math.sin((time - THROW_START) * 7) ** 2) * (1 - injury.damage * .65) : 0
-      rearUp(spider, defense, time >= FLEE_START ? time * 2.4 : underAttack ? time * 1.8 : time)
-      for (const eye of ['LeftEye', 'RightEye']) spider.root.getObjectByName(eye)!.scale.y = injury.phase === 'overwhelmed' ? .45 : injury.phase === 'battered' ? .7 : 1
-      spider.body.position.z -= injury.damage * .22
-      spider.body.rotation.y = injury.recoil * .22 * (injury.hits % 2 ? 1 : -1)
-      shellMaterials.forEach(material => {
-        material.emissive.set('#dc5846')
-        material.emissiveIntensity = injury.recoil * .5
-        material.roughness = .55 + injury.damage * .4
-      })
-      // Snap the jaws around every third card, between evasive hops.
-      const biteIndex = Math.max(0, Math.floor((time - THROW_START - THROW_FLIGHT + .12) / THROW_INTERVAL))
-      const biteTime = THROW_START + biteIndex * THROW_INTERVAL + THROW_FLIGHT
-      const bite = underAttack && biteIndex % 3 === 1 ? Math.max(0, 1 - Math.abs(time - biteTime) / .14) : 0
-      spider.mouth.scale.y = 1 + defense * 1.5 + bite * 2
-      spider.body.rotation.x -= bite * .22
-      const escape = escapeProgress(time)
-      const turning = smooth((time - FLEE_START) / .18)
-      spider.root.position.copy(target).lerp(escapeTarget, escape)
-      spider.root.position.x += dodge.x * spiderSize * 2.8
-      spider.root.position.y += dodge.y * spiderSize * 2
-      spider.root.position.z = dodge.hop * spiderSize * 1.1
-      if (time >= FLEE_START) {
-        spider.body.position.z = .04 + Math.sin((time - FLEE_START) * 46) ** 2 * .12
-        spider.body.rotation.x = .12
+      advance(time)
+      const settle = smooth((time - 7) / .65)
+      landingPile?.style.setProperty('--arrival-progress', String(settle))
+      for (const resident of residents) {
+        const { body, model, size } = resident
+        model.mixer.setTime(body.scrabble)
+        rearUp(model, Math.min(.7, Math.abs(body.roll)), body.scrabble)
+        model.body.rotation.x *= .25
+        // Keep camera tilt and impact roll separate from turning on the web.
+        const heading = resident === defender ? resident.yaw : clamp(resident.yaw, -.55, .55)
+        const orientation = new THREE.Quaternion().setFromEuler(new THREE.Euler(0, body.roll * (1 - settle), heading))
+        model.root.quaternion.copy(resident.view).multiply(orientation)
+        const returning = resident !== defender ? settle : 0
+        model.root.position.set(body.x + (body.homeX - body.x) * returning, body.y + (body.homeY - body.y) * returning, body.z)
+        const trembling = Math.max(body.impact, simulated < resident.threatenedUntil ? .25 : 0)
+        model.body.position.x += Math.sin(simulated * 65 + resident.index) * trembling * .025
+        // Stance feet stay in world space; only the alternating swing group steps.
+        if (body.z < 1 && Math.abs(body.roll) < .7 && settle === 0) {
+          const inverse = model.root.quaternion.clone().invert()
+          resident.feet.forEach((foot, index) => {
+            const leg = legs[index]
+            const local = foot.point.clone().sub(model.root.position).applyQuaternion(inverse).divideScalar(size)
+            const hip = leg.hip.clone().add(model.body.position)
+            const offset = local.clone().sub(hip)
+            const distance = Math.max(.201, Math.min(UPPER_LEG_LENGTH + LOWER_LEG_LENGTH - .001, offset.length()))
+            local.copy(hip).add(offset.setLength(distance))
+            const pose = solveLeg(leg, model.body.position, local)
+            model.root.getObjectByName(`${leg.name}Upper`)!.quaternion.copy(pose.upper)
+            model.root.getObjectByName(`${leg.name}Lower`)!.quaternion.copy(pose.lower)
+          })
+        }
+        // Orthographic rendering keeps screen size constant at every jump height.
+        model.root.scale.setScalar(size)
+        if (time < .2 && resident.pose) {
+          resident.pose.parts.forEach((part, name) => {
+            const object = model.root.getObjectByName(name)
+            if (object) { object.position.copy(part.position); object.quaternion.copy(part.quaternion); object.scale.copy(part.scale) }
+          })
+        }
+        for (const eye of ['LeftEye', 'RightEye']) model.root.getObjectByName(eye)!.scale.y = Math.abs(body.roll) > 1 ? .6 : 1
       }
-      spider.root.position.addScaledVector(away, (injury.recoil * 12 + injury.damage * 18) * (1 - escape))
-      const facingCards = underAttack ? facingYaw(gather.x - spider.root.position.x, gather.y - spider.root.position.y) : defenseYaw
-      spider.root.rotation.z = facingCards * smooth(time / .65) + escapeTurn * turning + (defense ? Math.sin(time * 18) * .035 : 0)
-      const spiderProjection = 1 - spider.root.position.z / s.distance
-      spider.root.scale.setScalar(spiderSize * spiderProjection)
-      spider.root.position.x *= spiderProjection
-      spider.root.position.y *= spiderProjection
-      // Keep rendering the runner: only the viewport edge hides him.
-      spider.root.updateMatrixWorld(true)
-      const mouth = spider.mouth.getWorldPosition(new THREE.Vector3())
-      // Card paths use screen-plane coordinates before perspective compensation.
-      const mouthProjection = 1 - mouth.z / s.distance
-      mouth.x /= mouthProjection; mouth.y /= mouthProjection
-      if (time >= FLEE_START) cue('hiss', 'hiss')
       cards.forEach((card, index) => {
-        const { mesh, material, normal, bitten, origin, impact, landing, width } = card
-        const lift = smooth((time - .75) / .75)
-        const stack = gather.clone().add(new THREE.Vector3(0, 0, lift * Math.min(140, s.distance * .23) + index * .4))
-        mesh.position.copy(origin).lerp(stack, smooth(time / .75))
-        let cardWidth = width
-        mesh.rotation.set(lift * -.38, 0, 0)
-        const launch = THROW_START + index * THROW_INTERVAL
-        const p = projectileProgress(time, index)
-        if (time >= launch) {
-          cue(`throw-${index}`, 'whoosh')
-          // Dodged cards keep their original trajectory instead of chasing him.
-          if (!card.aimed) { card.aim.copy(mouth); card.aimed = true }
-          const aim = index % 3 === 1 ? mouth.clone() : card.aim
-          mesh.position.copy(stack).lerp(aim, p)
-          mesh.position.z += Math.sin(p * Math.PI) * 120
-          mesh.position.y += Math.sin(p * Math.PI) * 45
-          mesh.rotation.set(p * Math.PI * 2, p * .7, p * (index % 2 ? .7 : -.7))
-          if (p < 1) impact.copy(aim)
-          if (p === 1) {
-            cue(`impact-${index}`, index % 3 === 1 ? 'bite' : 'hit')
-            const after = time - launch - THROW_FLIGHT
-            material.map = index % 3 === 1 ? bitten : normal
-            const fall = clamp(after / .65)
-            if (impact.lengthSq() === 0) impact.copy(aim)
-            mesh.position.copy(impact).lerp(landing, fall)
-            mesh.position.z += Math.sin(fall * Math.PI) * 85
-            mesh.position.y += Math.sin(fall * Math.PI) * 25
-            const bounce = clamp((after - .65) / .3)
-            mesh.position.z += Math.sin(bounce * Math.PI) * 14
-            mesh.rotation.set((1 - fall) * Math.PI * 2, (1 - fall) * .7, index * 2.4 + (1 - fall) * 3)
-            material.opacity = 1
-          }
+        const { mesh, body, origin } = card
+        if (!body.active) {
+          const lift = smooth((time - .75) / .75)
+          mesh.position.copy(origin).lerp(gather, smooth(time / .75))
+          mesh.position.z = lift * Math.min(100, s.distance * .2) + index * .4
+          mesh.rotation.set(lift * -.25, 0, 0)
+        } else {
+          mesh.position.set(body.x, body.y, body.z)
+          mesh.rotation.set(Math.min(.7, body.z / 100) * Math.sin(simulated * 7 + index), 0, body.angle)
         }
-        if (time > 7) {
-          const settle = smooth((time - 7) / .65)
-          material.map = normal; material.opacity = 1
-          mesh.position.copy(landing).lerp(target, settle).add(new THREE.Vector3(index * .35, index * .4, index * .2))
-          mesh.rotation.set(0, 0, 0)
-          cardWidth = width + (Math.min(width, battle.home.width * .72) - width) * settle
+        // Once the physical encounter ends, collect the run into its game slot.
+        if (settle > 0) {
+          mesh.position.lerp(landing.clone().add(new THREE.Vector3(0, 0, index * .2)), settle)
+          mesh.rotation.x *= 1 - settle; mesh.rotation.z *= 1 - settle
         }
-        // Compensate position AND size for perspective: lifting a card must
-        // not inflate it. Rotation still provides depth and foreshortening.
-        const projection = 1 - mesh.position.z / s.distance
-        mesh.scale.setScalar(cardWidth * projection)
-        mesh.position.x *= projection
-        mesh.position.y *= projection
+        const width = body.width + ((landingBounds?.width ?? body.width) - body.width) * settle
+        const height = body.width * 1.4 + ((landingBounds?.height ?? body.width * 1.4) - body.width * 1.4) * settle
+        mesh.scale.set(width, height / 1.4, 1)
+        card.material.opacity = 1 - settle
       })
       s.renderer.render(s.scene, s.camera)
     },
     dispose() {
-      spider.mixer.stopAllAction(); disposeSpiderModel(spider.root)
-      cards.forEach(c => { c.mesh.geometry.dispose(); c.material.dispose() }); textures.forEach(t => t.dispose())
+      landingPile?.style.removeProperty('--arrival-progress')
+      residents.forEach(resident => battleResidents.delete(resident.index))
+      residents.forEach(({model}) => { model.mixer.stopAllAction(); disposeSpiderModel(model.root) })
+      cards.forEach(card => { card.mesh.geometry.dispose(); card.material.dispose() })
+      textures.forEach(texture => texture.dispose())
       s.renderer.dispose(); s.renderer.forceContextLoss()
     },
   }

@@ -33,3 +33,13 @@ export function threatenedHomes(stacks: Card[][], columns: Location[], homes: Lo
   })
   return Array.from(threats, ([index, panic]) => ({ index, panic }))
 }
+
+/** Watch the nearest dangerous column; neighbours steal occasional glances too. */
+export function nervousLooks(stacks: Card[][], columns: Location[], homes: Location[], occupied: number[]) {
+  const dangerous = columns.filter((_, index) => longestRun([stacks[index] ?? []]) >= 9)
+  const threatened = new Set(threatenedHomes(stacks, columns, homes, occupied).map(home => home.index))
+  return occupied.flatMap(index => {
+    const target = [...dangerous].sort((a, b) => Math.hypot(a.x - homes[index].x, a.y - homes[index].y) - Math.hypot(b.x - homes[index].x, b.y - homes[index].y))[0]
+    return target ? [{ index, target, direct: threatened.has(index) }] : []
+  })
+}

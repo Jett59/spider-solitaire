@@ -4,9 +4,9 @@ import { createHomeWebSurface } from '../src/spider/homeWebSurface.ts'
 import { SpiderAgent } from '../src/spider/spiderAgent.ts'
 
 test('home webs reach every slot corner and keep anchors pinned as silk moves', () => {
-  for (const aspect of [.85, 1.4]) {
+  for (const compact of [false, true]) for (const aspect of [.85, 1.4]) {
     for (let index = 0; index < 8; index++) {
-      const surface = createHomeWebSurface(index, aspect)
+      const surface = createHomeWebSurface(index, aspect, compact)
       const ends = surface.threads.filter(t => t.kind === 'spoke').map(t => t.points.at(-1))
       for (const x of [-4, 4]) for (const y of [-4 * aspect, 4 * aspect]) {
         assert.ok(ends.some(p => Math.hypot(p.x - x, p.y - y) < 1e-8))
@@ -24,9 +24,9 @@ test('irregular silk is repeatable and differs between homes', () => {
   assert.notDeepEqual(points(0), points(1))
 })
 test('caretakers and alarmed spiders can walk on the irregular rectangular silk', () => {
-  for (const [index, aspect, urgency] of [[0, .85, 1], [3, 1.4, 2.3]]) {
-    const surface = createHomeWebSurface(index, aspect)
-    const agent = new SpiderAgent('resident', surface, .96, [0, 0], index)
+  for (const compact of [false, true]) for (const [index, aspect, urgency] of [[0, .85, 1], [3, 1.4, 2.3]]) {
+    const surface = createHomeWebSurface(index, aspect, compact)
+    const agent = new SpiderAgent('resident', surface, compact ? 1.1 : .96, [0, 0], index)
     const start = agent.position.clone()
     for (let i = 0; i < 720; i++) {
       surface.tick(1 / 60)

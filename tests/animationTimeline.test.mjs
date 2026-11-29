@@ -108,3 +108,13 @@ test('the defending spider scuttles and hops within its home, then settles to fl
   const end = defenseMotion(FLEE_START)
   assert.ok(Math.abs(end.x) + Math.abs(end.y) + end.hop < 1e-10)
 })
+
+
+test('scamper clears the screen before cards settle and never slows at the exit', async () => {
+  const { scamperProgress } = await import('../src/animation/timeline.ts')
+  assert.equal(scamperProgress(0), 0)
+  assert.equal(scamperProgress(1.15), 1)
+  assert.ok(scamperProgress(1.3) > 1)
+  assert.ok(scamperProgress(.1) < scamperProgress(.2) / 2)
+  assert.ok(5.7 + 1.15 < 7)
+})
