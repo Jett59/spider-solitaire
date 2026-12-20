@@ -1,6 +1,7 @@
 import { lazy, Suspense, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import './App.css'
+import { loadCelebration, saveCelebration } from './celebration'
 import Board from './Board'
 import { useGameState } from './gameContext'
 
@@ -9,6 +10,8 @@ const AnimationReview = import.meta.env.DEV ? lazy(() => import('./animation/Ani
 const SpiderPreview = lazy(() => import('./spider/SpiderPreview'))
 
 function App() {
+  const [round, setRound] = useState(0)
+  const [celebration, setCelebration] = useState(loadCelebration)
   const [review, setReview] = useState(false)
   const [residentsReady, setResidentsReady] = useState(true)
   const { start, started } = useGameState()
@@ -38,7 +41,9 @@ function App() {
 
   if (started) {
     return <main className="game-screen">
-      <Board residentsReady={residentsReady} />
+      <Board key={round} residentsReady={residentsReady} celebration={celebration}
+        onCelebrationChange={value => { setCelebration(value); saveCelebration(value) }}
+        onReplay={suits => { start(suits); setRound(previous => previous + 1) }} />
     </main>
   }
 

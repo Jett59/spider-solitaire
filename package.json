@@ -8,7 +8,9 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types --test tests/*.test.mjs"
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "e2e": "npm --prefix e2e test --",
+    "e2e:install": "npm --prefix e2e ci && npm --prefix e2e run browser"
   },
   "dependencies": {
     "@react-three/fiber": "^9.8.2",

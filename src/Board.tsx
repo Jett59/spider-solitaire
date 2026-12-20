@@ -4,6 +4,9 @@ import { cardName, selectionProblem } from './gameRules'
 import { playGameSound } from './gameAudio'
 import { SilkTitle } from './spider/SilkTitle'
 import { fitTable } from './stackLayout'
+import CelebrationSettings from './CelebrationSettings'
+import type { Celebration } from './celebration'
+import { repeatsTarget, retryWindow, type CardChoice, type RejectedTarget } from './cardChoice'
 import Stack from './Stack'
 import CompletedRuns from './CompletedRuns'
 import './GameTable.css'
@@ -11,12 +14,30 @@ import './animation/GameShow.css'
 import { useGameShows } from './animation/useGameShows'
 const GameShow = lazy(() => import('./animation/GameShow'))
 
-export default function Board({ residentsReady = true }: { residentsReady?: boolean }) {
+export default function Board({ residentsReady, celebration, onCelebrationChange, onReplay }: {
+  residentsReady: boolean
+  celebration: Celebration
+  onCelebrationChange: (value: Celebration) => void
+  onReplay: (suits: number) => void
+}) {
   const game = useGameState()
   const { stacks, completeRuns, deckSize, move, deal, canUndo, undo, end } = game
-  const shows = useGameShows(game)
-  const [selection, setSelection] = useState<{ column: number, depth: number } | null>(null)
+  const shows = useGameShows(game, celebration)
+  const rejected = useRef<RejectedTarget | null>(null)
+  const replay = shows.outcome === 'won' && !shows.active && !shows.pending
+  const replayButton = useRef<HTMLButtonElement>(null)
+  const skipButton = useRef<HTMLButtonElement>(null)
+  const [selection, setSelection] = useState<CardChoice | null>(null)
   const [feedback, setFeedback] = useState({ text: 'Choose a face-up card to move.', error: false, id: 0 })
+  const [visibleError, setVisibleError] = useState(0)
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  // Announce errors immediately, but keep the tapped card still for a retry.
+  useEffect(() => {
+    if (!feedback.error) return
+    const timer = setTimeout(() => setVisibleError(feedback.id), rejected.current ? retryWindow : 0)
+    return () => clearTimeout(timer)
+  }, [feedback])
+  const errorVisible = feedback.error && visibleError === feedback.id
   const [sound, setSound] = useState(true)
   const [fullScreen, setFullScreen] = useState(false)
   const [eventPreview, setEventPreview] = useState(false)
@@ -27,7 +48,10 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
   const [exitPosition, setExitPosition] = useState<{ top: number; right: number; width: number; height: number }>()
   const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const eventKey = `${completeRuns.length}:${shows.outcome ?? ''}`
-  const chromeVisible = !fullScreen || (dismissedEvent !== eventKey && (shows.pending || !!shows.active || eventPreview))
+  const chromeVisible = settingsOpen || !fullScreen || (dismissedEvent !== eventKey && (shows.pending || !!shows.active || eventPreview))
+  useEffect(() => {
+    if (replay && !settingsOpen) replayButton.current?.focus()
+  }, [replay, settingsOpen])
   useEffect(() => () => clearTimeout(previewTimer.current), [])
   function toggleFullScreen() {
     if (!fullScreen && fullScreenButton.current) {
@@ -38,7 +62,9 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
     setFullScreen(value => !value)
     requestAnimationFrame(() => (fullScreen ? fullScreenButton.current : board.current?.querySelector<HTMLButtonElement>('.full-screen-exit'))?.focus({ preventScroll: true }))
   }
-  useEffect(() => { board.current?.focus({ preventScroll: true }) }, [])
+  useEffect(() => {
+    if (!replayButton.current) board.current?.focus({ preventScroll: true })
+  }, [])
   useEffect(() => {
     const focused = document.activeElement as HTMLElement | null
     if (!chromeVisible && focused && board.current?.contains(focused) && !focused.getClientRects().length) {
@@ -81,7 +107,7 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
     observer.observe(element.querySelector('.completed-runs')!)
     fit()
     return () => observer.disconnect()
-  }, [stacks, feedback.error, shows.outcome, chromeVisible])
+  }, [stacks, errorVisible, shows.outcome, chromeVisible])
   function report(text: string, error = false) {
     setFeedback(previous => ({ text, error, id: previous.id + 1 }))
     if (error && sound) playGameSound('failure')
@@ -93,17 +119,24 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
     })
   }
   function cancel() {
+    rejected.current = null
     if (selection) focusColumn(selection.column)
     setSelection(null)
     report('Move cancelled. Choose a face-up card.')
   }
   function choose(column: number, depth: number) {
-    if (shows.active || shows.outcome) return
-    if (selection && selection.column !== column) {
-      if (depth > 1) { report('Choose the top card of the destination column.', true); return }
-      shows.capture([column, selection.column])
-      const problem = move(selection.column, selection.depth, column)
-      if (problem) { report(problem, true); return }
+    if (shows.outcome) return
+    const time = performance.now()
+    const retry = repeatsTarget(rejected.current, { column, depth }, time)
+    rejected.current = null
+    if (selection && selection.column !== column && !retry) {
+      if (depth <= 1) shows.capture([column, selection.column])
+      const problem = depth > 1 ? 'Choose the top card of the destination column.' : move(selection.column, selection.depth, column)
+      if (problem) {
+        rejected.current = { column, depth, time }
+        report(problem, true)
+        return
+      }
       setSelection(null)
       report(`Moved ${selection.depth} ${selection.depth === 1 ? 'card' : 'cards'} to column ${column + 1}.`)
       focusColumn(column)
@@ -116,7 +149,8 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
     report(`${cardName(stacks[column][depth - 1])}${depth > 1 ? ` and ${depth - 1} ${depth === 2 ? 'card' : 'cards'}` : ''} selected. Choose another column’s top card or an empty column.`)
   }
   function dealRow() {
-    if (shows.active || shows.outcome) return
+    if (shows.outcome) return
+    rejected.current = null
     shows.capture()
     const problem = deal()
     if (problem) { report(problem, true); return }
@@ -124,8 +158,9 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
     report('Dealt one card to each column.')
   }
   function undoLastTurn() {
+    rejected.current = null
     if (!canUndo) return
-    shows.cancel()
+    shows.undo()
     undo()
     setSelection(null)
     report('Last action undone. Cards and completed stacks restored.')
@@ -171,7 +206,7 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
       previewTimer.current = setTimeout(() => setEventPreview(false), 2500)
     }
     shows.finish()
-    requestAnimationFrame(() => board.current?.focus({ preventScroll: true }))
+    if (document.activeElement === skipButton.current) board.current?.focus({ preventScroll: true })
   }
   return <section className={`game-board${chromeVisible ? '' : ' game-board--full-screen'}`} ref={board} tabIndex={-1} onKeyDown={keyDown} aria-label={!chromeVisible ? 'Spider Solitaire' : undefined} aria-labelledby={chromeVisible ? 'tableau-heading' : undefined} aria-describedby="game-instructions">
     <div className="game-board__rail">
@@ -180,14 +215,14 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
       <div className="game-controls" role="group" aria-label="Game controls">
         <button className="game-controls__deal" ref={dealButton} onClick={dealRow} aria-label="Deal cards" aria-describedby="deal-description"
           title={`Deal cards (D) · ${deckSize / 10} deals left`}
-          aria-keyshortcuts="D" aria-disabled={deckSize === 0 || !!shows.active || !!shows.outcome}>
+          aria-keyshortcuts="D" aria-disabled={deckSize === 0 || !!shows.outcome}>
           Deal
         </button>
         <button onClick={undoLastTurn} aria-disabled={!canUndo} aria-label="Undo last action" aria-describedby="undo-description"
           title="Undo last action (Ctrl/Cmd+Z)" aria-keyshortcuts="Control+Z Meta+Z">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12" transform="translate(0 -2)" /></svg>
         </button>
-        <button onClick={shows.active ? finishShow : cancel} disabled={!selection && !shows.active} aria-label={shows.active ? 'Skip animation' : 'Cancel move'} aria-describedby="cancel-description"
+        <button ref={skipButton} onClick={shows.active ? finishShow : cancel} disabled={!selection && !shows.active} aria-label={shows.active ? 'Skip animation' : 'Cancel move'} aria-describedby="cancel-description"
           title={shows.active ? 'Skip animation (Esc)' : 'Cancel move (Esc)'} aria-keyshortcuts="Escape">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 5 14 14M19 5 5 19" /></svg>
         </button>
@@ -195,6 +230,7 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
           title={`Sound ${sound ? 'on' : 'off'}`} aria-pressed={sound}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4 6 8H2v8h4l5 4Z" />{sound ? <path d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14" /> : <path d="m16 9 6 6m0-6-6 6" />}</svg>
         </button>
+        <CelebrationSettings value={celebration} onChange={onCelebrationChange} onOpenChange={setSettingsOpen} />
         <button onClick={end} aria-label="Back to web" title="Back to web">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 11 9-8 9 8M5 10v11h14V10M9 21v-7h6v7" /></svg>
         </button>
@@ -210,24 +246,26 @@ export default function Board({ residentsReady = true }: { residentsReady?: bool
       <span id="cancel-description">{shows.active ? 'Skip the current animation. Shortcut: Escape.' : 'Cancel the selected move. Shortcut: Escape.'}</span>
       <span id="sound-description">Turn failure sounds and spider hisses on or off. Sound is {sound ? 'on' : 'off'}.</span>
     </div>
-    <p id="game-instructions" className="sr-only">Choose a card, then another column’s top card. Move groups in descending order of the same suit. Tab or arrows to navigate; Enter or Space to choose. 1–9 and 0 choose column tops; D deals. Complete a King-to-Ace run to chase away a spider.</p>
-    <div className={feedback.error ? 'game-feedback game-feedback--error' : 'sr-only'}>
+    <p id="game-instructions" className="sr-only">Choose a card, then another column’s top card. After an invalid move, quickly choose the same card again to select it instead. Move groups in descending order of the same suit. Tab or arrows to navigate; Enter or Space to choose. 1–9 and 0 choose column tops; D deals. Complete a King-to-Ace run to chase away a spider.</p>
+    <div className={errorVisible ? 'game-feedback game-feedback--error' : 'sr-only'}>
       <div role="alert" aria-atomic="true">{feedback.error && <span key={feedback.id}>⚠ {feedback.text}</span>}</div>
       <div role="status" aria-atomic="true">{!feedback.error && <span key={feedback.id}>{feedback.text}</span>}</div>
     </div>
     <p className="sr-only" role="status" aria-atomic="true">
-      {shows.outcome === 'lost' ? 'The spiders won! No solution remains. Undo the last action or use Back to web to start a new game.' : completeRuns.length === 8 ? 'You won! All eight stacks complete. Every spider has fled. Use Back to web to start a new game.' : completeRuns.length > 0 ? `${completeRuns.length} of 8 stacks complete.` : ''}
+      {shows.outcome === 'lost' ? 'The spiders won! No solution remains. Undo the last action or use Back to web to start a new game.' : completeRuns.length === 8 ? 'You won! All eight stacks complete. Every spider has fled.' : completeRuns.length > 0 ? `${completeRuns.length} of 8 stacks complete.` : ''}
     </p>
     {!chromeVisible && <button style={exitPosition} className="full-screen-exit" onClick={toggleFullScreen} aria-label="Exit full screen" title="Exit full screen (Esc)">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h5V3m8 0v5h5M3 16h5v5m8 0v-5h5" /></svg>
     </button>}
-    <div className="game-board__scroll" aria-busy={!!shows.active}><ol className="game-board__felt" aria-label="Tableau columns">
+    <div className="game-board__scroll" inert={replay}><ol className="game-board__felt" aria-label="Tableau columns">
       {stacks.map((stack, column) => <Stack key={column} stack={stack} column={column} moving={!!selection}
         selectedDepth={selection?.column === column ? selection.depth : 0} onChoose={choose} />)}
     </ol></div>
     <CompletedRuns arriving={shows.active?.kind === 'battle' ? shows.active.battle : undefined} residentsReady={residentsReady} cardsGone={shows.cardsGone} runs={shows.homeRuns} stacks={stacks}
       escaped={shows.outcome === 'lost' && shows.active?.kind !== 'battle'}
       hiddenResidents={shows.active?.kind === 'battle' ? [shows.active.battle!.slot] : shows.outcome === 'lost' ? shows.remaining : []} />
+    {replay && <button className="new-game" ref={replayButton}
+      onClick={() => onReplay(new Set(completeRuns.map(run => run[0][0])).size)}>New game</button>}
     {shows.active && <Suspense fallback={null}>
       <GameShow key={shows.active.id} request={shows.active} sound={sound} onDone={finishShow} onUndo={undoLastTurn} canUndo={canUndo} />
     </Suspense>}

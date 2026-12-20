@@ -16,6 +16,23 @@ npm run lint
 
 Vite serves the app under `/spider-solitaire/`.
 
+## Local browser tests
+
+Run the [E2E](https://e2e.com/) suite from the repository root with Node 24.8+ or 22.22.3+ on the Node 22 line. Install the app dependencies first.
+
+```sh
+npm run e2e:install    # first run or after changes to e2e/package-lock.json
+npm run e2e            # all browser tests
+npm run e2e -- moves   # one file, also games, controls or outcomes
+npm --prefix e2e run check
+```
+
+The runner starts and stops Vite on a free loopback port. Each test uses a fresh headless Chromium context with its own saved games. The tests use deterministic interactions and require no model, account or API key. The browser dependencies have a separate lockfile. CI and `npm test` do not install or run the browser suite.
+
+The suite covers starting games, saved games, keyboard and pointer play, responsive layouts, live messages, animation queues, celebrations, replay and defeat. Most tests use reduced motion. Animation tests opt into motion to check the sequence and skipping. Browser focus and accessibility assertions still need separate screen-reader speech testing.
+
+Find the latest local report in `e2e/.e2e/report.json` and failure traces under `e2e/.e2e/results/`. A fresh run replaces the previous results.
+
 ## Reusable scene components
 
 Both components belong inside a React Three Fiber `Canvas`. Each `Web` provides a shared silk surface to its spiders; multiple webs can live in the same scene.
